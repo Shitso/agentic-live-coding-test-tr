@@ -75,11 +75,20 @@ npm install
 npm test
 ```
 
+Os testes de integração com o Postgres (idempotência em paralelo, ordenação, outbox) rodam com os containers no ar:
+
+```bash
+TEST_DATABASE_URL=postgres://app:app@localhost:5433/receivables npm test
+```
+
 ## Documentação
 
 - [docs/contratos/evento-nota-emitida.md](docs/contratos/evento-nota-emitida.md): evento publicado pelo time de Gestão de Notas.
 - [docs/contratos/api-tela.md](docs/contratos/api-tela.md): API usada pelo front.
 - [docs/parceiro/api.md](docs/parceiro/api.md): API e webhooks do parceiro.
+- [docs/arquitetura/sup-4821.md](docs/arquitetura/sup-4821.md): idempotência e ordenação dos eventos (inbox/outbox) e melhorias mapeadas.
+- [docs/testes/sup-4821-curls.md](docs/testes/sup-4821-curls.md): curls para testar o fluxo (Postman) e evidências do SUP-4821.
+- [docs/runbooks/sup-4821-backfill.md](docs/runbooks/sup-4821-backfill.md): deploy da correção e backfill dos casos impactados.
 
 ## Produção
 

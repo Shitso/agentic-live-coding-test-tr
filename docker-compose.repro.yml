@@ -1,0 +1,11 @@
+# Override para reproduzir cenários do SUP-4821. Só muda variáveis do partner-sandbox (o código dele não é nosso).
+# Exemplo (toda resposta do POST /v1/submissions demora 5 s):
+#   SLOW_RESPONSE_RATE=1 docker compose -f docker-compose.yml -f docker-compose.repro.yml up -d partner-sandbox
+# Voltar ao padrão:
+#   docker compose up -d partner-sandbox
+services:
+  partner-sandbox:
+    environment:
+      SLOW_RESPONSE_RATE: ${SLOW_RESPONSE_RATE:-0.05}
+      WEBHOOK_DUPLICATE_RATE: ${WEBHOOK_DUPLICATE_RATE:-0.1}
+      WEBHOOK_OUT_OF_ORDER_RATE: ${WEBHOOK_OUT_OF_ORDER_RATE:-0.1}
