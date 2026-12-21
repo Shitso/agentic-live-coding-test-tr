@@ -5,23 +5,19 @@ export type AnticipationSummary = {
   availableCount: number;
 };
 
-// total mantido pelo webhook, para a tela não precisar somar as notas a cada acesso
+// Soma direto das notas aprovadas, a mesma fonte da lista da tela. O total que era mantido à parte
+// (somado a cada webhook de aprovação) divergia com webhook repetido ou fora de ordem.
+// Não custa mais que antes: a contagem já lia essas mesmas linhas.
+// companies.available_amount_cents deixou de ser usada (remover depois do deploy).
 export async function getAnticipationSummary(taxId: string): Promise<AnticipationSummary | undefined> {
   const { rows } = await pool.query<AnticipationSummary>(
-    `SELECT c.available_amount_cents AS "availableAmountCents",
-            (SELECT count(*)::int
-               FROM invoices i
-              WHERE i.issuer_tax_id = c.tax_id AND i.status = 'APPROVED') AS "availableCount"
+    `SELECT COALESCE(sum(i.amount_cents), 0)::bigint AS "availableAmountCents",
+            count(i.id)::int                         AS "availableCount"
        FROM companies c
-      WHERE c.tax_id = $1`,
+       LEFT JOIN invoices i ON i.issuer_tax_id = c.tax_id AND i.status = 'APPROVED'
+      WHERE c.tax_id = $1
+      GROUP BY c.tax_id`,
     [taxId],
   );
   return rows[0];
-}
-
-export async function addAvailableAmount(taxId: string, amountCents: number) {
-  await pool.query(
-    'UPDATE companies SET available_amount_cents = available_amount_cents + $2 WHERE tax_id = $1',
-    [taxId, amountCents],
-  );
 }

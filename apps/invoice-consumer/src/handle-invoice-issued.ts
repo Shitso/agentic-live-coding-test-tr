@@ -1,12 +1,16 @@
-import { submitInvoice } from '@receivables/partner-client';
-import { ensureCompany, markSubmitted, upsertInvoice } from './invoice-repository';
+import { recordIssuedInvoice } from './invoice-repository';
+import { submitToPartner } from './submit-to-partner';
 import type { InvoiceIssuedEvent } from './types';
 
-export async function handleInvoiceIssued({ invoice }: InvoiceIssuedEvent) {
-  await ensureCompany(invoice.issuer.taxId, invoice.issuer.name);
-  const saved = await upsertInvoice(invoice);
+export async function handleInvoiceIssued(event: InvoiceIssuedEvent) {
+  const recorded = await recordIssuedInvoice(event);
 
-  const submission = await submitInvoice({
+  // Entrega "pelo menos uma vez": evento repetido, ou nota que já seguiu para o parceiro, não reenvia.
+  if (recorded.kind === 'duplicate') return;
+  if (recorded.partnerSubmissionId !== null || recorded.status !== 'RECEIVED') return;
+
+  const { invoice } = event;
+  await submitToPartner(recorded.id, {
     externalId: invoice.accessKey,
     number: invoice.number,
     issuerTaxId: invoice.issuer.taxId,
@@ -15,6 +19,4 @@ export async function handleInvoiceIssued({ invoice }: InvoiceIssuedEvent) {
     amountCents: invoice.amountCents,
     dueDate: invoice.dueDate,
   });
-
-  await markSubmitted(saved.id, submission.id);
 }

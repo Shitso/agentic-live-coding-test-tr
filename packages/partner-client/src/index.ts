@@ -26,16 +26,34 @@ export class PartnerError extends Error {
   }
 }
 
-export async function submitInvoice(input: SubmitInvoiceInput): Promise<Submission> {
-  return withRetry(() => request<Submission>('POST', '/v1/submissions', input));
+export type SubmissionDetails = Submission & {
+  reason: string | null;
+  createdAt: string;
+  decidedAt: string | null;
+};
+
+// A mesma idempotencyKey em todas as tentativas: se a primeira criou a submissão mas a resposta
+// não chegou (timeout), o parceiro devolve a submissão original em vez de criar outra.
+export async function submitInvoice(input: SubmitInvoiceInput, idempotencyKey: string): Promise<Submission> {
+  return withRetry(() => request<Submission>('POST', '/v1/submissions', input, { 'idempotency-key': idempotencyKey }));
 }
 
-async function request<T>(method: string, path: string, body?: unknown): Promise<T> {
+export async function getSubmission(id: string): Promise<SubmissionDetails> {
+  return withRetry(() => request<SubmissionDetails>('GET', `/v1/submissions/${encodeURIComponent(id)}`));
+}
+
+async function request<T>(
+  method: string,
+  path: string,
+  body?: unknown,
+  extraHeaders: Record<string, string> = {},
+): Promise<T> {
   const response = await fetch(`${process.env.PARTNER_BASE_URL}${path}`, {
     method,
     headers: {
       'content-type': 'application/json',
       authorization: `Bearer ${process.env.PARTNER_API_KEY}`,
+      ...extraHeaders,
     },
     body: body === undefined ? undefined : JSON.stringify(body),
     signal: AbortSignal.timeout(TIMEOUT_MS),

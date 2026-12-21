@@ -1,4 +1,5 @@
-import { pool } from '@receivables/db';
+import { pool, withTransaction } from '@receivables/db';
+import { decideTransition, type PartnerStatus } from './invoice-lifecycle';
 import type { InvoiceStatus } from './types';
 
 export type InvoiceView = {
@@ -28,26 +29,60 @@ export async function listInvoices(issuerTaxId: string): Promise<InvoiceView[]> 
   return rows;
 }
 
-export async function findInvoiceByAccessKey(accessKey: string) {
-  const { rows } = await pool.query<{ id: string; issuerTaxId: string; amountCents: number }>(
-    `SELECT id, issuer_tax_id AS "issuerTaxId", amount_cents AS "amountCents"
-       FROM invoices
-      WHERE access_key = $1`,
-    [accessKey],
-  );
-  return rows[0];
-}
+export type PartnerEventInput = {
+  eventId: string | null; // null quando o status vem da consulta ao parceiro (reconciliação), sem evento
+  accessKey: string;
+  status: PartnerStatus;
+  occurredAt: Date;
+  createdAt: string;
+  rejectionReason: string | null;
+};
 
-export async function updateInvoiceStatus(
-  invoiceId: string,
-  status: InvoiceStatus,
-  statusUpdatedAt: string,
-  rejectionReason: string | null,
-) {
-  await pool.query(
-    `UPDATE invoices
-        SET status = $2, status_updated_at = $3, rejection_reason = $4, updated_at = now()
-      WHERE id = $1`,
-    [invoiceId, status, statusUpdatedAt, rejectionReason],
-  );
+export type ApplyOutcome =
+  | { kind: 'duplicate' }
+  | { kind: 'unknown_invoice' }
+  | { kind: 'applied'; anomaly: boolean }
+  | { kind: 'ignored'; reason: 'stale' | 'lifecycle'; anomaly: boolean };
+
+// Aplica um evento do parceiro numa transação:
+// 1. trava a nota (FOR UPDATE): eventos da mesma nota, em qualquer réplica, são aplicados um de cada vez;
+// 2. registra o evento no inbox; se já estava lá, é repetido e nada muda;
+// 3. decide pela data e pelo ciclo de vida (decideTransition) e só então atualiza a nota.
+// Nota desconhecida não entra no inbox, para o evento poder ser aplicado se chegar de novo.
+export async function applyPartnerEvent(event: PartnerEventInput): Promise<ApplyOutcome> {
+  return withTransaction(async (client) => {
+    const { rows } = await client.query<{ id: string; status: InvoiceStatus; statusEventAt: Date | null }>(
+      `SELECT id, status, status_event_at AS "statusEventAt"
+         FROM invoices
+        WHERE access_key = $1
+          FOR UPDATE`,
+      [event.accessKey],
+    );
+    const invoice = rows[0];
+    if (!invoice) return { kind: 'unknown_invoice' };
+
+    if (event.eventId !== null) {
+      const { rowCount } = await client.query(
+        `INSERT INTO processed_events (source, event_id, occurred_at) VALUES ('partner', $1, $2)
+         ON CONFLICT (source, event_id) DO NOTHING`,
+        [event.eventId, event.occurredAt],
+      );
+      if (rowCount === 0) return { kind: 'duplicate' };
+    }
+
+    const decision = decideTransition(invoice, event);
+    if (!decision.apply) return { kind: 'ignored', reason: decision.reason, anomaly: decision.anomaly };
+
+    await client.query(
+      `UPDATE invoices
+          SET status = $2,
+              rejection_reason = $3,
+              status_updated_at = $4,
+              status_event_at = GREATEST(status_event_at, $5),
+              updated_at = now()
+        WHERE id = $1`,
+      [invoice.id, event.status, event.rejectionReason, event.createdAt, event.occurredAt],
+    );
+    return { kind: 'applied', anomaly: decision.anomaly };
+  });
 }
